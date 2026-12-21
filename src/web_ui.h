@@ -5,10 +5,11 @@
 #include "actuator.h"
 #include "net_monitor.h"
 #include "mqtt_client.h"
+#include "dingtalk_stream.h"
 
 class WebUiServer {
 public:
-    void begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt);
+    void begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding);
     void loop();
 
 private:
@@ -26,4 +27,5 @@ private:
     ActuatorController* _actuator = nullptr;
     NetMonitor* _net = nullptr;
     MqttController* _mqtt = nullptr;
+    DingTalkStream* _ding = nullptr;
 };

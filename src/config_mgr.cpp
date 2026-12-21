@@ -38,6 +38,10 @@ void ConfigManager::resetDefaults(AppConfig& cfg) {
     cfg.webhookEnabled = false;
     cfg.webhookType = WEBHOOK_CUSTOM_JSON;
     cfg.webhookUrl = "";
+
+    cfg.dingEnabled = false;
+    cfg.dingClientId = "";
+    cfg.dingClientSecret = "";
 }
 
 void ConfigManager::load(AppConfig& cfg) {
@@ -78,6 +82,10 @@ void ConfigManager::load(AppConfig& cfg) {
     cfg.webhookType = prefs.getUChar("whType", cfg.webhookType);
     cfg.webhookUrl = prefs.getString("whUrl", cfg.webhookUrl);
 
+    cfg.dingEnabled = prefs.getBool("dingEn", cfg.dingEnabled);
+    cfg.dingClientId = prefs.getString("dingId", cfg.dingClientId);
+    cfg.dingClientSecret = prefs.getString("dingSec", cfg.dingClientSecret);
+
     prefs.end();
 }
 
@@ -117,6 +125,10 @@ void ConfigManager::save(const AppConfig& cfg) {
     prefs.putBool("whEn", cfg.webhookEnabled);
     prefs.putUChar("whType", cfg.webhookType);
     prefs.putString("whUrl", cfg.webhookUrl);
+
+    prefs.putBool("dingEn", cfg.dingEnabled);
+    prefs.putString("dingId", cfg.dingClientId);
+    prefs.putString("dingSec", cfg.dingClientSecret);
 
     prefs.end();
 }

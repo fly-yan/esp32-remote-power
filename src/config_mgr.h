@@ -47,6 +47,11 @@ struct AppConfig {
     bool webhookEnabled;
     uint8_t webhookType;
     String webhookUrl;
+
+    // DingTalk Stream
+    bool dingEnabled;
+    String dingClientId;
+    String dingClientSecret;
 };
 
 class ConfigManager {

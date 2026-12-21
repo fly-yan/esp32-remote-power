@@ -81,6 +81,10 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <div class="stat-label">MQTT 云端</div>
         <div class="stat-val" id="stMqtt">-</div>
       </div>
+      <div class="stat">
+        <div class="stat-label">钉钉 Stream</div>
+        <div class="stat-val" id="stDing">-</div>
+      </div>
     </div>
     <div class="btn-row">
       <button class="btn-primary" id="btnShort" onclick="sendPower('short')">⚡ 短按开机 / 关机</button>
@@ -224,6 +228,21 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <label>Webhook URL</label>
         <input id="webhookUrl" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/...">
       </div>
+
+      <div class="field full" style="margin-top:8px;">
+        <div class="switch-row">
+          <input id="dingEnabled" type="checkbox">
+          <label for="dingEnabled" style="color:var(--text);font-size:0.9rem;">启用钉钉 Stream 长连接机器人 (支持群聊/私聊发“开机/关机/状态”)</label>
+        </div>
+      </div>
+      <div class="field">
+        <label>钉钉 Client ID (AppKey)</label>
+        <input id="dingClientId" placeholder="dingxxxxxxxxxxxx">
+      </div>
+      <div class="field">
+        <label>钉钉 Client Secret (AppSecret)</label>
+        <input id="dingClientSecret" type="password" placeholder="输入 AppSecret">
+      </div>
     </div>
     <div style="margin-top:16px;">
       <button class="btn-primary" style="width:100%;" onclick="saveConfig()">💾 保存全部配置</button>
@@ -268,6 +287,7 @@ async function refreshStatus() {
     }
     $('stIp').textContent = d.ip + (d.mdns ? ` (${d.mdns}.local)` : '');
     $('stMqtt').textContent = !d.mqttEnabled ? '未启用' : (d.mqttConnected ? '已连接' : '连接中/断开');
+    $('stDing').textContent = !d.dingEnabled ? '未启用' : (d.dingConnected ? '已连接' : '连接中/断开');
     $('btnShort').disabled = d.actuatorBusy;
     $('btnLong').disabled = d.actuatorBusy;
   } catch (e) {}
@@ -279,11 +299,13 @@ async function loadConfig() {
     const c = await r.json();
     const fields = ['wifiSsid','wifiPass','mdnsName','pcName','pcIp','pingIntervalSec',
       'actuatorMode','relayPin','shortPressMs','longPressMs','servoPin','servoRestAngle','servoPressAngle','ledPin',
-      'mqttHost','mqttPort','mqttUser','mqttPass','mqttTopicCmd','mqttTopicState','webhookType','webhookUrl'];
+      'mqttHost','mqttPort','mqttUser','mqttPass','mqttTopicCmd','mqttTopicState','webhookType','webhookUrl',
+      'dingClientId','dingClientSecret'];
     fields.forEach(f => { if ($(f) && c[f] !== undefined) $(f).value = c[f]; });
     $('relayActiveHigh').value = c.relayActiveHigh ? 'true' : 'false';
     $('mqttEnabled').checked = !!c.mqttEnabled;
     $('webhookEnabled').checked = !!c.webhookEnabled;
+    $('dingEnabled').checked = !!c.dingEnabled;
   } catch (e) { showToast('读取配置失败'); }
 }
 
@@ -313,7 +335,10 @@ async function saveConfig() {
     mqttTopicState: $('mqttTopicState').value.trim(),
     webhookEnabled: $('webhookEnabled').checked,
     webhookType: parseInt($('webhookType').value) || 0,
-    webhookUrl: $('webhookUrl').value.trim()
+    webhookUrl: $('webhookUrl').value.trim(),
+    dingEnabled: $('dingEnabled').checked,
+    dingClientId: $('dingClientId').value.trim(),
+    dingClientSecret: $('dingClientSecret').value
   };
   try {
     const r = await fetch('/api/config', {
@@ -391,11 +416,12 @@ setInterval(refreshStatus, 2500);
 </html>
 )rawliteral";
 
-void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt) {
+void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding) {
     _cfg = &cfg;
     _actuator = &actuator;
     _net = &net;
     _mqtt = &mqtt;
+    _ding = &ding;
 
     _server.on("/", HTTP_GET, [this]() { handleRoot(); });
     _server.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
@@ -432,6 +458,8 @@ void WebUiServer::handleStatus() {
     doc["latencyMs"] = _net->getLastLatencyMs();
     doc["mqttEnabled"] = _cfg->mqttEnabled;
     doc["mqttConnected"] = _mqtt->isConnected();
+    doc["dingEnabled"] = _cfg->dingEnabled;
+    doc["dingConnected"] = _ding->isConnected();
     doc["actuatorBusy"] = _actuator->isBusy();
     doc["actuatorMode"] = _cfg->actuatorMode;
 
@@ -482,6 +510,9 @@ void WebUiServer::handleGetConfig() {
     doc["webhookEnabled"] = _cfg->webhookEnabled;
     doc["webhookType"] = _cfg->webhookType;
     doc["webhookUrl"] = _cfg->webhookUrl;
+    doc["dingEnabled"] = _cfg->dingEnabled;
+    doc["dingClientId"] = _cfg->dingClientId;
+    doc["dingClientSecret"] = _cfg->dingClientSecret;
 
     String out;
     serializeJson(doc, out);
@@ -531,6 +562,12 @@ void WebUiServer::handleSaveConfig() {
     _cfg->webhookType = doc["webhookType"] | _cfg->webhookType;
     _cfg->webhookUrl = doc["webhookUrl"] | _cfg->webhookUrl;
 
+    _cfg->dingEnabled = doc["dingEnabled"] | _cfg->dingEnabled;
+    _cfg->dingClientId = doc["dingClientId"] | _cfg->dingClientId;
+    if (doc["dingClientSecret"].is<const char*>()) {
+        _cfg->dingClientSecret = doc["dingClientSecret"].as<String>();
+    }
+
     ConfigManager::save(*_cfg);
     _server.send(200, "application/json", "{\"ok\":true}");
 
@@ -538,6 +575,7 @@ void WebUiServer::handleSaveConfig() {
     _actuator->applyConfig(*_cfg);
     _net->applyConfig(*_cfg);
     _mqtt->applyConfig(*_cfg);
+    _ding->applyConfig(*_cfg);
 }
 
 void WebUiServer::handleScanWifi() {
