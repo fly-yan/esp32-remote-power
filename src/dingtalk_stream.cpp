@@ -8,7 +8,7 @@ void DingTalkStream::begin(const AppConfig& cfg) {
     _ws.onEvent([this](WStype_t type, uint8_t* payload, size_t length) {
         this->handleWsEvent(type, payload, length);
     });
-    _ws.setReconnectInterval(60000);
+    _ws.setReconnectInterval(2000);
 }
 
 void DingTalkStream::applyConfig(const AppConfig& cfg) {
@@ -94,7 +94,7 @@ bool DingTalkStream::openGateway() {
     path += (path.indexOf('?') >= 0 ? "&ticket=" : "?ticket=") + ticket;
 
     Serial.printf("[DingTalk] Connecting WSS host=%s port=%u\n", host.c_str(), port);
-    _ws.beginSSL(host.c_str(), port, path.c_str());
+    _ws.beginSSL(host.c_str(), port, path.c_str(), nullptr, "");
     _wsActive = true;
     return true;
 }
@@ -115,6 +115,9 @@ void DingTalkStream::handleWsEvent(WStype_t type, uint8_t* payload, size_t lengt
                 String msg((const char*)payload, length);
                 handleTextFrame(msg);
             }
+            break;
+        case WStype_ERROR:
+            Serial.printf("[DingTalk] WS Error: %s\n", (payload && length > 0) ? (const char*)payload : "");
             break;
         default:
             break;
