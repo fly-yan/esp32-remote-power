@@ -84,10 +84,17 @@ bool DingTalkStream::openGateway() {
         path = host.substring(slashIdx);
         host = host.substring(0, slashIdx);
     }
+    uint16_t port = 443;
+    int colonIdx = host.indexOf(':');
+    if (colonIdx >= 0) {
+        port = (uint16_t)host.substring(colonIdx + 1).toInt();
+        if (port == 0) port = 443;
+        host = host.substring(0, colonIdx);
+    }
     path += (path.indexOf('?') >= 0 ? "&ticket=" : "?ticket=") + ticket;
 
-    Serial.printf("[DingTalk] Connecting WSS host=%s\n", host.c_str());
-    _ws.beginSSL(host.c_str(), 443, path.c_str());
+    Serial.printf("[DingTalk] Connecting WSS host=%s port=%u\n", host.c_str(), port);
+    _ws.beginSSL(host.c_str(), port, path.c_str());
     _wsActive = true;
     return true;
 }
