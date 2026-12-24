@@ -52,6 +52,9 @@ struct AppConfig {
     bool dingEnabled;
     String dingClientId;
     String dingClientSecret;
+
+    // Matter local switch (ESP32-C6)
+    bool matterEnabled;
 };
 
 class ConfigManager {

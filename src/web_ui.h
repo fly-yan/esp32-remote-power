@@ -6,10 +6,11 @@
 #include "net_monitor.h"
 #include "mqtt_client.h"
 #include "dingtalk_stream.h"
+#include "matter_switch.h"
 
 class WebUiServer {
 public:
-    void begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding);
+    void begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding, MatterController& matter);
     void loop();
 
 private:
@@ -20,6 +21,7 @@ private:
     void handleSaveConfig();
     void handleScanWifi();
     void handleTestWebhook();
+    void handleMatterDecommission();
     void handleNotFound();
 
     WebServer _server{80};
@@ -28,4 +30,5 @@ private:
     NetMonitor* _net = nullptr;
     MqttController* _mqtt = nullptr;
     DingTalkStream* _ding = nullptr;
+    MatterController* _matter = nullptr;
 };

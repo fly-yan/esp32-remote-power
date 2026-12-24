@@ -1,5 +1,26 @@
 #include "actuator.h"
 
+namespace {
+bool isRgbLedPin(uint8_t pin) {
+#ifdef CONFIG_IDF_TARGET_ESP32C6
+    return pin == 8;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+    return pin == 48 || pin == 38;
+#else
+    (void)pin;
+    return false;
+#endif
+}
+
+void writeRgbLed(uint8_t pin, uint8_t r, uint8_t g, uint8_t b) {
+#if defined(ESP_ARDUINO_VERSION) && ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+    rgbLedWrite(pin, r, g, b);
+#else
+    neopixelWrite(pin, r, g, b);
+#endif
+}
+} // namespace
+
 void ActuatorController::begin(const AppConfig& cfg) {
     applyConfig(cfg);
 }
@@ -9,11 +30,11 @@ void ActuatorController::applyConfig(const AppConfig& cfg) {
     _busy = false;
 
     // Configure onboard LED
-    if (_cfg.ledPin != 48 && _cfg.ledPin != 38) {
+    if (!isRgbLedPin(_cfg.ledPin)) {
         pinMode(_cfg.ledPin, OUTPUT);
         digitalWrite(_cfg.ledPin, LOW);
     } else {
-        neopixelWrite(_cfg.ledPin, 0, 0, 0);
+        writeRgbLed(_cfg.ledPin, 0, 0, 0);
     }
 
     // Configure relay pin safely in idle state
@@ -53,11 +74,11 @@ void ActuatorController::startPulse(uint16_t durationMs, bool isLong) {
 
 void ActuatorController::setActiveState(bool isLong) {
     // Always light onboard LED during press (cyan for short, red for long)
-    if (_cfg.ledPin == 48 || _cfg.ledPin == 38) {
+    if (isRgbLedPin(_cfg.ledPin)) {
         if (isLong) {
-            neopixelWrite(_cfg.ledPin, 120, 0, 0);
+            writeRgbLed(_cfg.ledPin, 120, 0, 0);
         } else {
-            neopixelWrite(_cfg.ledPin, 0, 60, 120);
+            writeRgbLed(_cfg.ledPin, 0, 60, 120);
         }
     } else {
         digitalWrite(_cfg.ledPin, HIGH);
@@ -75,8 +96,8 @@ void ActuatorController::setActiveState(bool isLong) {
 }
 
 void ActuatorController::setIdleState() {
-    if (_cfg.ledPin == 48 || _cfg.ledPin == 38) {
-        neopixelWrite(_cfg.ledPin, 0, 0, 0);
+    if (isRgbLedPin(_cfg.ledPin)) {
+        writeRgbLed(_cfg.ledPin, 0, 0, 0);
     } else {
         digitalWrite(_cfg.ledPin, LOW);
     }

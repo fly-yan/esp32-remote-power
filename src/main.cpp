@@ -4,6 +4,7 @@
 #include "net_monitor.h"
 #include "mqtt_client.h"
 #include "dingtalk_stream.h"
+#include "matter_switch.h"
 #include "web_ui.h"
 
 AppConfig g_cfg;
@@ -11,6 +12,7 @@ ActuatorController g_actuator;
 NetMonitor g_net;
 MqttController g_mqtt;
 DingTalkStream g_ding;
+MatterController g_matter;
 WebUiServer g_web;
 
 void setup() {
@@ -23,10 +25,12 @@ void setup() {
     g_net.begin(g_cfg);
     g_mqtt.begin(g_cfg);
     g_ding.begin(g_cfg);
+    g_matter.begin(g_cfg);
 
     // Notify via Webhook & MQTT when PC online state changes
     g_net.setOnStateChange([](bool online, float latencyMs) {
         g_mqtt.publishState(online);
+        g_matter.syncPcState(online);
 
         if (g_cfg.webhookEnabled && !g_cfg.webhookUrl.isEmpty()) {
             String title = g_cfg.pcName + (online ? " 已上线" : " 已离线");
@@ -88,7 +92,19 @@ void setup() {
         DingTalkStream::replySessionWebhook(sessionWebhook, reply);
     });
 
-    g_web.begin(g_cfg, g_actuator, g_net, g_mqtt, g_ding);
+    g_matter.setOnPowerCommand([](bool wantOn) {
+        if (wantOn) {
+            if (!g_net.hasPingResult() || !g_net.isPcOnline()) {
+                g_actuator.triggerShortPress();
+            }
+        } else {
+            if (!g_net.hasPingResult() || g_net.isPcOnline()) {
+                g_actuator.triggerShortPress();
+            }
+        }
+    });
+
+    g_web.begin(g_cfg, g_actuator, g_net, g_mqtt, g_ding, g_matter);
 }
 
 void loop() {
@@ -96,5 +112,6 @@ void loop() {
     g_net.loop();
     g_mqtt.loop(g_net.isWifiConnected());
     g_ding.loop(g_net.isWifiConnected());
+    g_matter.loop(g_net.isWifiConnected());
     g_web.loop();
 }

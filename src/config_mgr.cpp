@@ -13,16 +13,24 @@ void ConfigManager::resetDefaults(AppConfig& cfg) {
     cfg.pingIntervalSec = 15;
 
     cfg.actuatorMode = ACTUATOR_RELAY;
-    cfg.relayPin = 4;
     cfg.relayActiveHigh = true;
     cfg.shortPressMs = 500;
     cfg.longPressMs = 5000;
-    cfg.servoPin = 13;
     cfg.servoRestAngle = 0;
     cfg.servoPressAngle = 45;
-#ifdef CONFIG_IDF_TARGET_ESP32S3
+#ifdef CONFIG_IDF_TARGET_ESP32C6
+    // ESP32-C6: GPIO 12/13 are native USB D-/D+, GPIO 4/5/8/9/15 are strapping pins
+    // Use safe GPIO 2 (relay) & GPIO 3 (servo); onboard RGB LED is GPIO 8
+    cfg.relayPin = 2;
+    cfg.servoPin = 3;
+    cfg.ledPin = 8;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+    cfg.relayPin = 4;
+    cfg.servoPin = 13;
     cfg.ledPin = 48;
 #else
+    cfg.relayPin = 4;
+    cfg.servoPin = 13;
     cfg.ledPin = 2;
 #endif
 
@@ -42,6 +50,12 @@ void ConfigManager::resetDefaults(AppConfig& cfg) {
     cfg.dingEnabled = false;
     cfg.dingClientId = "";
     cfg.dingClientSecret = "";
+
+#if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(ENABLE_MATTER)
+    cfg.matterEnabled = true;
+#else
+    cfg.matterEnabled = false;
+#endif
 }
 
 void ConfigManager::load(AppConfig& cfg) {
@@ -86,6 +100,8 @@ void ConfigManager::load(AppConfig& cfg) {
     cfg.dingClientId = prefs.getString("dingId", cfg.dingClientId);
     cfg.dingClientSecret = prefs.getString("dingSec", cfg.dingClientSecret);
 
+    cfg.matterEnabled = prefs.getBool("matterEn", cfg.matterEnabled);
+
     prefs.end();
 }
 
@@ -129,6 +145,8 @@ void ConfigManager::save(const AppConfig& cfg) {
     prefs.putBool("dingEn", cfg.dingEnabled);
     prefs.putString("dingId", cfg.dingClientId);
     prefs.putString("dingSec", cfg.dingClientSecret);
+
+    prefs.putBool("matterEn", cfg.matterEnabled);
 
     prefs.end();
 }

@@ -85,6 +85,10 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <div class="stat-label">钉钉 Stream</div>
         <div class="stat-val" id="stDing">-</div>
       </div>
+      <div class="stat">
+        <div class="stat-label">Matter 本地开关</div>
+        <div class="stat-val" id="stMatter">-</div>
+      </div>
     </div>
     <div class="btn-row">
       <button class="btn-primary" id="btnShort" onclick="sendPower('short')">⚡ 短按开机 / 关机</button>
@@ -243,6 +247,20 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <label>钉钉 Client Secret (AppSecret)</label>
         <input id="dingClientSecret" type="password" placeholder="输入 AppSecret">
       </div>
+
+      <div class="field full" style="margin-top:8px;">
+        <div class="switch-row">
+          <input id="matterEnabled" type="checkbox">
+          <label for="matterEnabled" style="color:var(--text);font-size:0.9rem;">启用原生 Matter 本地开关 (直连 Apple Home / Home Assistant / 米家 Matter 中枢)</label>
+        </div>
+      </div>
+      <div class="field full" id="matterPairBox" style="display:none;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:10px;padding:10px 12px;">
+        <div style="font-size:0.85rem;margin-bottom:6px;">
+          配对码：<strong id="matterCode" style="letter-spacing:1px;">-</strong>
+          <a id="matterQrLink" href="#" target="_blank" style="margin-left:10px;color:#38bdf8;">查看配对二维码</a>
+        </div>
+        <button class="btn-ghost" type="button" onclick="decommissionMatter()">🔄 重置 Matter 配对</button>
+      </div>
     </div>
     <div style="margin-top:16px;">
       <button class="btn-primary" style="width:100%;" onclick="saveConfig()">💾 保存全部配置</button>
@@ -288,6 +306,26 @@ async function refreshStatus() {
     $('stIp').textContent = d.ip + (d.mdns ? ` (${d.mdns}.local)` : '');
     $('stMqtt').textContent = !d.mqttEnabled ? '未启用' : (d.mqttConnected ? '已连接' : '连接中/断开');
     $('stDing').textContent = !d.dingEnabled ? '未启用' : (d.dingConnected ? '已连接' : '连接中/断开');
+    if (!d.matterEnabled) {
+      $('stMatter').textContent = '未启用';
+      $('matterPairBox').style.display = 'none';
+    } else if (!d.matterStarted) {
+      $('stMatter').textContent = '等待 Wi-Fi';
+      $('matterPairBox').style.display = 'none';
+    } else if (d.matterCommissioned) {
+      $('stMatter').innerHTML = '<span style="color:var(--success)">● 已配对</span>';
+      $('matterPairBox').style.display = 'block';
+      $('matterCode').textContent = '已完成配对';
+      $('matterQrLink').style.display = 'none';
+    } else {
+      $('stMatter').textContent = '待配对';
+      $('matterPairBox').style.display = 'block';
+      $('matterCode').textContent = d.matterCode || '-';
+      if (d.matterQrUrl) {
+        $('matterQrLink').href = d.matterQrUrl;
+        $('matterQrLink').style.display = 'inline';
+      }
+    }
     $('btnShort').disabled = d.actuatorBusy;
     $('btnLong').disabled = d.actuatorBusy;
   } catch (e) {}
@@ -306,6 +344,7 @@ async function loadConfig() {
     $('mqttEnabled').checked = !!c.mqttEnabled;
     $('webhookEnabled').checked = !!c.webhookEnabled;
     $('dingEnabled').checked = !!c.dingEnabled;
+    $('matterEnabled').checked = !!c.matterEnabled;
   } catch (e) { showToast('读取配置失败'); }
 }
 
@@ -318,14 +357,14 @@ async function saveConfig() {
     pcIp: $('pcIp').value.trim(),
     pingIntervalSec: parseInt($('pingIntervalSec').value) || 15,
     actuatorMode: parseInt($('actuatorMode').value) || 0,
-    relayPin: parseInt($('relayPin').value) || 4,
+    relayPin: parseInt($('relayPin').value) || 2,
     relayActiveHigh: $('relayActiveHigh').value === 'true',
     shortPressMs: parseInt($('shortPressMs').value) || 500,
     longPressMs: parseInt($('longPressMs').value) || 5000,
-    servoPin: parseInt($('servoPin').value) || 13,
+    servoPin: parseInt($('servoPin').value) || 3,
     servoRestAngle: parseInt($('servoRestAngle').value) || 0,
     servoPressAngle: parseInt($('servoPressAngle').value) || 45,
-    ledPin: parseInt($('ledPin').value) || 2,
+    ledPin: parseInt($('ledPin').value) || 8,
     mqttEnabled: $('mqttEnabled').checked,
     mqttHost: $('mqttHost').value.trim(),
     mqttPort: parseInt($('mqttPort').value) || 9501,
@@ -338,7 +377,8 @@ async function saveConfig() {
     webhookUrl: $('webhookUrl').value.trim(),
     dingEnabled: $('dingEnabled').checked,
     dingClientId: $('dingClientId').value.trim(),
-    dingClientSecret: $('dingClientSecret').value
+    dingClientSecret: $('dingClientSecret').value,
+    matterEnabled: $('matterEnabled').checked
   };
   try {
     const r = await fetch('/api/config', {
@@ -408,6 +448,16 @@ async function testWebhook() {
   } catch (e) { showToast('❌ 请求失败'); }
 }
 
+async function decommissionMatter() {
+  if (!confirm('确认清除当前 Matter 配对信息并重新进入待配对状态？')) return;
+  try {
+    const r = await fetch('/api/matter/decommission', { method: 'POST' });
+    const d = await r.json();
+    showToast(d.ok ? '🔄 已重置 Matter 配对，请稍候刷新查看新配对码' : '❌ 重置失败（Matter 尚未启动）');
+    refreshStatus();
+  } catch (e) { showToast('❌ 请求失败'); }
+}
+
 loadConfig();
 refreshStatus();
 setInterval(refreshStatus, 2500);
@@ -416,12 +466,13 @@ setInterval(refreshStatus, 2500);
 </html>
 )rawliteral";
 
-void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding) {
+void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding, MatterController& matter) {
     _cfg = &cfg;
     _actuator = &actuator;
     _net = &net;
     _mqtt = &mqtt;
     _ding = &ding;
+    _matter = &matter;
 
     _server.on("/", HTTP_GET, [this]() { handleRoot(); });
     _server.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
@@ -430,6 +481,7 @@ void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor
     _server.on("/api/config", HTTP_POST, [this]() { handleSaveConfig(); });
     _server.on("/api/scan-wifi", HTTP_GET, [this]() { handleScanWifi(); });
     _server.on("/api/test-webhook", HTTP_POST, [this]() { handleTestWebhook(); });
+    _server.on("/api/matter/decommission", HTTP_POST, [this]() { handleMatterDecommission(); });
     _server.onNotFound([this]() { handleNotFound(); });
 
     _server.begin();
@@ -460,6 +512,11 @@ void WebUiServer::handleStatus() {
     doc["mqttConnected"] = _mqtt->isConnected();
     doc["dingEnabled"] = _cfg->dingEnabled;
     doc["dingConnected"] = _ding->isConnected();
+    doc["matterEnabled"] = _cfg->matterEnabled;
+    doc["matterStarted"] = _matter->isStarted();
+    doc["matterCommissioned"] = _matter->isCommissioned();
+    doc["matterCode"] = _matter->getManualPairingCode();
+    doc["matterQrUrl"] = _matter->getOnboardingQrUrl();
     doc["actuatorBusy"] = _actuator->isBusy();
     doc["actuatorMode"] = _cfg->actuatorMode;
 
@@ -513,6 +570,7 @@ void WebUiServer::handleGetConfig() {
     doc["dingEnabled"] = _cfg->dingEnabled;
     doc["dingClientId"] = _cfg->dingClientId;
     doc["dingClientSecret"] = _cfg->dingClientSecret;
+    doc["matterEnabled"] = _cfg->matterEnabled;
 
     String out;
     serializeJson(doc, out);
@@ -567,6 +625,7 @@ void WebUiServer::handleSaveConfig() {
     if (doc["dingClientSecret"].is<const char*>()) {
         _cfg->dingClientSecret = doc["dingClientSecret"].as<String>();
     }
+    _cfg->matterEnabled = doc["matterEnabled"] | _cfg->matterEnabled;
 
     ConfigManager::save(*_cfg);
     _server.send(200, "application/json", "{\"ok\":true}");
@@ -576,6 +635,7 @@ void WebUiServer::handleSaveConfig() {
     _net->applyConfig(*_cfg);
     _mqtt->applyConfig(*_cfg);
     _ding->applyConfig(*_cfg);
+    _matter->applyConfig(*_cfg);
 }
 
 void WebUiServer::handleScanWifi() {
@@ -595,6 +655,11 @@ void WebUiServer::handleScanWifi() {
 
 void WebUiServer::handleTestWebhook() {
     bool ok = _net->sendWebhook("ESP32 远程开机管家", "测试通知：Webhook 配置成功！");
+    _server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+}
+
+void WebUiServer::handleMatterDecommission() {
+    bool ok = _matter->decommission();
     _server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
