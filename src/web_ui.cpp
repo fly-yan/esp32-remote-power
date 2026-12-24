@@ -251,7 +251,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="field full" style="margin-top:8px;">
         <div class="switch-row">
           <input id="matterEnabled" type="checkbox">
-          <label for="matterEnabled" style="color:var(--text);font-size:0.9rem;">启用原生 Matter 本地开关 (直连 Apple Home / Home Assistant / 米家 Matter 中枢)</label>
+          <label for="matterEnabled" style="color:var(--text);font-size:0.9rem;">启用原生 Matter 本地开关 (直连 Apple Home / Home Assistant / 米家 Matter 中枢；启动后关闭需重启设备生效)</label>
         </div>
       </div>
       <div class="field full" id="matterPairBox" style="display:none;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);border-radius:10px;padding:10px 12px;">
@@ -306,25 +306,31 @@ async function refreshStatus() {
     $('stIp').textContent = d.ip + (d.mdns ? ` (${d.mdns}.local)` : '');
     $('stMqtt').textContent = !d.mqttEnabled ? '未启用' : (d.mqttConnected ? '已连接' : '连接中/断开');
     $('stDing').textContent = !d.dingEnabled ? '未启用' : (d.dingConnected ? '已连接' : '连接中/断开');
-    if (!d.matterEnabled) {
+    const matterStopNote = d.matterStarted && !d.matterEnabled
+      ? ' <span style="color:var(--warn);font-size:0.75rem;">(重启后停用)</span>' : '';
+    if (d.matterStarted) {
+      // Matter cannot be stopped at runtime, so show its real state even if the config was disabled.
+      if (d.matterCommissioned) {
+        $('stMatter').innerHTML = '<span style="color:var(--success)">● 已配对</span>' + matterStopNote;
+        $('matterPairBox').style.display = 'block';
+        $('matterCode').textContent = '已完成配对';
+        $('matterQrLink').style.display = 'none';
+      } else {
+        $('stMatter').innerHTML = '待配对' + matterStopNote;
+        $('matterPairBox').style.display = 'block';
+        $('matterCode').textContent = d.matterCode || '-';
+        $('matterQrLink').style.display = d.matterQrUrl ? 'inline' : 'none';
+        if (d.matterQrUrl) $('matterQrLink').href = d.matterQrUrl;
+      }
+    } else if (!d.matterEnabled) {
       $('stMatter').textContent = '未启用';
       $('matterPairBox').style.display = 'none';
-    } else if (!d.matterStarted) {
+    } else if (!d.wifiConnected) {
       $('stMatter').textContent = '等待 Wi-Fi';
       $('matterPairBox').style.display = 'none';
-    } else if (d.matterCommissioned) {
-      $('stMatter').innerHTML = '<span style="color:var(--success)">● 已配对</span>';
-      $('matterPairBox').style.display = 'block';
-      $('matterCode').textContent = '已完成配对';
-      $('matterQrLink').style.display = 'none';
     } else {
-      $('stMatter').textContent = '待配对';
-      $('matterPairBox').style.display = 'block';
-      $('matterCode').textContent = d.matterCode || '-';
-      if (d.matterQrUrl) {
-        $('matterQrLink').href = d.matterQrUrl;
-        $('matterQrLink').style.display = 'inline';
-      }
+      $('stMatter').textContent = '启动中...';
+      $('matterPairBox').style.display = 'none';
     }
     $('btnShort').disabled = d.actuatorBusy;
     $('btnLong').disabled = d.actuatorBusy;
@@ -349,6 +355,11 @@ async function loadConfig() {
 }
 
 async function saveConfig() {
+  // Empty / invalid GPIO inputs are sent as null so the firmware keeps its own (chip-specific) value.
+  const pinOrNull = id => {
+    const v = parseInt($(id).value, 10);
+    return Number.isFinite(v) ? v : null;
+  };
   const payload = {
     wifiSsid: $('wifiSsid').value.trim(),
     wifiPass: $('wifiPass').value,
@@ -357,14 +368,14 @@ async function saveConfig() {
     pcIp: $('pcIp').value.trim(),
     pingIntervalSec: parseInt($('pingIntervalSec').value) || 15,
     actuatorMode: parseInt($('actuatorMode').value) || 0,
-    relayPin: parseInt($('relayPin').value) || 2,
+    relayPin: pinOrNull('relayPin'),
     relayActiveHigh: $('relayActiveHigh').value === 'true',
     shortPressMs: parseInt($('shortPressMs').value) || 500,
     longPressMs: parseInt($('longPressMs').value) || 5000,
-    servoPin: parseInt($('servoPin').value) || 3,
+    servoPin: pinOrNull('servoPin'),
     servoRestAngle: parseInt($('servoRestAngle').value) || 0,
     servoPressAngle: parseInt($('servoPressAngle').value) || 45,
-    ledPin: parseInt($('ledPin').value) || 8,
+    ledPin: pinOrNull('ledPin'),
     mqttEnabled: $('mqttEnabled').checked,
     mqttHost: $('mqttHost').value.trim(),
     mqttPort: parseInt($('mqttPort').value) || 9501,

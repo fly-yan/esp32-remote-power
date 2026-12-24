@@ -112,6 +112,6 @@ void loop() {
     g_net.loop();
     g_mqtt.loop(g_net.isWifiConnected());
     g_ding.loop(g_net.isWifiConnected());
-    g_matter.loop(g_net.isWifiConnected());
+    g_matter.loop(g_net.isWifiConnected(), g_net.hasPingResult(), g_net.isPcOnline());
     g_web.loop();
 }
