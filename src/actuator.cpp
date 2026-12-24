@@ -20,10 +20,10 @@ void ActuatorController::applyConfig(const AppConfig& cfg) {
     pinMode(_cfg.relayPin, OUTPUT);
     digitalWrite(_cfg.relayPin, _cfg.relayActiveHigh ? LOW : HIGH);
 
-    // Configure or detach servo (50Hz, 16-bit LEDC PWM)
+    // Configure or detach servo (50Hz, 14-bit LEDC PWM - compatible with ESP32/S3/C6)
     if (_cfg.actuatorMode == ACTUATOR_SERVO) {
         if (!_servoAttached) {
-            ledcAttach(_cfg.servoPin, 50, 16);
+            ledcAttach(_cfg.servoPin, 50, 14);
             _servoAttached = true;
         }
         writeServoAngle(_cfg.servoRestAngle);
@@ -67,7 +67,7 @@ void ActuatorController::setActiveState(bool isLong) {
         digitalWrite(_cfg.relayPin, _cfg.relayActiveHigh ? HIGH : LOW);
     } else {
         if (!_servoAttached) {
-            ledcAttach(_cfg.servoPin, 50, 16);
+            ledcAttach(_cfg.servoPin, 50, 14);
             _servoAttached = true;
         }
         writeServoAngle(_cfg.servoPressAngle);
@@ -90,8 +90,8 @@ void ActuatorController::setIdleState() {
 
 void ActuatorController::writeServoAngle(uint8_t angle) {
     uint8_t clamped = angle > 180 ? 180 : angle;
-    // 50Hz (20ms period), 16-bit (65536): 0.5ms -> 1638, 2.5ms -> 8192
-    uint32_t duty = map(clamped, 0, 180, 1638, 8192);
+    // 50Hz (20ms period), 14-bit (16384): 0.5ms -> 410, 2.5ms -> 2048
+    uint32_t duty = map(clamped, 0, 180, 410, 2048);
     ledcWrite(_cfg.servoPin, duty);
 }
 
