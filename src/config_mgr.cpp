@@ -42,6 +42,9 @@ void ConfigManager::resetDefaults(AppConfig& cfg) {
     cfg.dingEnabled = false;
     cfg.dingClientId = "";
     cfg.dingClientSecret = "";
+
+    cfg.jigglerEnabled = false;
+    cfg.jigglerIntervalSec = 60;
 }
 
 void ConfigManager::load(AppConfig& cfg) {
@@ -86,6 +89,9 @@ void ConfigManager::load(AppConfig& cfg) {
     cfg.dingClientId = prefs.getString("dingId", cfg.dingClientId);
     cfg.dingClientSecret = prefs.getString("dingSec", cfg.dingClientSecret);
 
+    cfg.jigglerEnabled = prefs.getBool("jigEn", cfg.jigglerEnabled);
+    cfg.jigglerIntervalSec = prefs.getUShort("jigInt", cfg.jigglerIntervalSec);
+
     prefs.end();
 }
 
@@ -129,6 +135,9 @@ void ConfigManager::save(const AppConfig& cfg) {
     prefs.putBool("dingEn", cfg.dingEnabled);
     prefs.putString("dingId", cfg.dingClientId);
     prefs.putString("dingSec", cfg.dingClientSecret);
+
+    prefs.putBool("jigEn", cfg.jigglerEnabled);
+    prefs.putUShort("jigInt", cfg.jigglerIntervalSec);
 
     prefs.end();
 }

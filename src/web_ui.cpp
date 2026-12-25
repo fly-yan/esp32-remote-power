@@ -85,10 +85,47 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <div class="stat-label">钉钉 Stream</div>
         <div class="stat-val" id="stDing">-</div>
       </div>
+      <div class="stat">
+        <div class="stat-label">防锁屏 (HID)</div>
+        <div class="stat-val" id="stJiggler">-</div>
+      </div>
     </div>
     <div class="btn-row">
       <button class="btn-primary" id="btnShort" onclick="sendPower('short')">⚡ 短按开机 / 关机</button>
       <button class="btn-danger" id="btnLong" onclick="sendPower('long')">🛑 长按强制关机 (5s)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">⌨️ USB 虚拟键鼠 (将板子 USB 口插电脑)</div>
+    <div class="btn-row" style="margin-bottom:10px;">
+      <button class="btn-ghost" onclick="sendHid('lock')">🔒 一键锁屏 (Win+L)</button>
+      <button class="btn-ghost" onclick="sendHid('desktop')">🖥️ 显示桌面 (Win+D)</button>
+      <button class="btn-primary" id="btnJiggler" onclick="sendHid('jiggler_toggle')">🖱️ 开启/关闭防锁屏</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-ghost" style="flex:1;" onclick="sendHid('enter')">⏎ 回车</button>
+        <button class="btn-ghost" style="flex:1;" onclick="sendHid('space')">␣ 空格</button>
+      </div>
+    </div>
+    <div class="form-grid" style="margin-bottom:10px;">
+      <div class="field full">
+        <label>远程敲字 / 输入开机 PIN 码（仅支持英文、数字和常用符号）</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input id="hidText" style="flex:1;min-width:160px;" placeholder="输入要敲的文本或 PIN 码">
+          <button class="btn-ghost" onclick="sendHidType(false)">⌨️ 输入</button>
+          <button class="btn-primary" onclick="sendHidType(true)">⌨️ 输入并回车</button>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button class="btn-ghost" onclick="sendHid('move',0,-45)">⬆️</button>
+      <button class="btn-ghost" onclick="sendHid('move',0,45)">⬇️</button>
+      <button class="btn-ghost" onclick="sendHid('move',-45,0)">⬅️</button>
+      <button class="btn-ghost" onclick="sendHid('move',45,0)">➡️</button>
+      <button class="btn-ghost" onclick="sendHid('click_left')">🖱️ 左键</button>
+      <button class="btn-ghost" onclick="sendHid('click_right')">🖱️ 右键</button>
+      <button class="btn-ghost" onclick="sendHid('scroll',0,0,3)">滚轮↑</button>
+      <button class="btn-ghost" onclick="sendHid('scroll',0,0,-3)">滚轮↓</button>
     </div>
   </div>
 
@@ -122,6 +159,10 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="field">
         <label>Ping 检测间隔 (秒)</label>
         <input id="pingIntervalSec" type="number" min="5" max="3600">
+      </div>
+      <div class="field">
+        <label>防锁屏鼠标微动间隔 (秒)</label>
+        <input id="jigglerIntervalSec" type="number" min="5" max="600">
       </div>
     </div>
   </div>
@@ -288,6 +329,8 @@ async function refreshStatus() {
     $('stIp').textContent = d.ip + (d.mdns ? ` (${d.mdns}.local)` : '');
     $('stMqtt').textContent = !d.mqttEnabled ? '未启用' : (d.mqttConnected ? '已连接' : '连接中/断开');
     $('stDing').textContent = !d.dingEnabled ? '未启用' : (d.dingConnected ? '已连接' : '连接中/断开');
+    $('stJiggler').innerHTML = !d.hidSupported ? '不支持' : (d.jigglerEnabled ? '<span style="color:var(--success)">● 运行中</span>' : '已关闭');
+    $('btnJiggler').textContent = d.jigglerEnabled ? '🛑 关闭防锁屏' : '🖱️ 开启防锁屏';
     $('btnShort').disabled = d.actuatorBusy;
     $('btnLong').disabled = d.actuatorBusy;
   } catch (e) {}
@@ -297,7 +340,7 @@ async function loadConfig() {
   try {
     const r = await fetch('/api/config');
     const c = await r.json();
-    const fields = ['wifiSsid','wifiPass','mdnsName','pcName','pcIp','pingIntervalSec',
+    const fields = ['wifiSsid','wifiPass','mdnsName','pcName','pcIp','pingIntervalSec','jigglerIntervalSec',
       'actuatorMode','relayPin','shortPressMs','longPressMs','servoPin','servoRestAngle','servoPressAngle','ledPin',
       'mqttHost','mqttPort','mqttUser','mqttPass','mqttTopicCmd','mqttTopicState','webhookType','webhookUrl',
       'dingClientId','dingClientSecret'];
@@ -317,6 +360,7 @@ async function saveConfig() {
     pcName: $('pcName').value.trim() || 'My Desktop',
     pcIp: $('pcIp').value.trim(),
     pingIntervalSec: parseInt($('pingIntervalSec').value) || 15,
+    jigglerIntervalSec: parseInt($('jigglerIntervalSec').value) || 60,
     actuatorMode: parseInt($('actuatorMode').value) || 0,
     relayPin: parseInt($('relayPin').value) || 4,
     relayActiveHigh: $('relayActiveHigh').value === 'true',
@@ -408,6 +452,38 @@ async function testWebhook() {
   } catch (e) { showToast('❌ 请求失败'); }
 }
 
+async function sendHid(action, dx=0, dy=0, wheel=0) {
+  try {
+    const r = await fetch('/api/hid/action', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({action, dx, dy, wheel})
+    });
+    if (r.ok) {
+      if (action === 'jiggler_toggle') showToast('🖱️ 已切换防锁屏状态');
+      else if (action === 'lock') showToast('🔒 已发送锁屏 (Win+L)');
+      else if (action === 'desktop') showToast('🖥️ 已发送显示桌面 (Win+D)');
+      refreshStatus();
+    }
+  } catch (e) { showToast('❌ HID 指令发送失败'); }
+}
+
+async function sendHidType(enter) {
+  const text = $('hidText').value;
+  if (!text) return showToast('请先输入要发送的文本');
+  try {
+    const r = await fetch('/api/hid/type', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, enter})
+    });
+    if (r.ok) {
+      showToast(enter ? '⌨️ 已敲入文本并回车' : '⌨️ 已敲入文本');
+      $('hidText').value = '';
+    }
+  } catch (e) { showToast('❌ 发送失败'); }
+}
+
 loadConfig();
 refreshStatus();
 setInterval(refreshStatus, 2500);
@@ -416,12 +492,13 @@ setInterval(refreshStatus, 2500);
 </html>
 )rawliteral";
 
-void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding) {
+void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor& net, MqttController& mqtt, DingTalkStream& ding, UsbHidController& hid) {
     _cfg = &cfg;
     _actuator = &actuator;
     _net = &net;
     _mqtt = &mqtt;
     _ding = &ding;
+    _hid = &hid;
 
     _server.on("/", HTTP_GET, [this]() { handleRoot(); });
     _server.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
@@ -430,6 +507,8 @@ void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor
     _server.on("/api/config", HTTP_POST, [this]() { handleSaveConfig(); });
     _server.on("/api/scan-wifi", HTTP_GET, [this]() { handleScanWifi(); });
     _server.on("/api/test-webhook", HTTP_POST, [this]() { handleTestWebhook(); });
+    _server.on("/api/hid/action", HTTP_POST, [this]() { handleHidAction(); });
+    _server.on("/api/hid/type", HTTP_POST, [this]() { handleHidType(); });
     _server.onNotFound([this]() { handleNotFound(); });
 
     _server.begin();
@@ -460,6 +539,8 @@ void WebUiServer::handleStatus() {
     doc["mqttConnected"] = _mqtt->isConnected();
     doc["dingEnabled"] = _cfg->dingEnabled;
     doc["dingConnected"] = _ding->isConnected();
+    doc["hidSupported"] = _hid->isSupported();
+    doc["jigglerEnabled"] = _hid->isJigglerEnabled();
     doc["actuatorBusy"] = _actuator->isBusy();
     doc["actuatorMode"] = _cfg->actuatorMode;
 
@@ -513,6 +594,8 @@ void WebUiServer::handleGetConfig() {
     doc["dingEnabled"] = _cfg->dingEnabled;
     doc["dingClientId"] = _cfg->dingClientId;
     doc["dingClientSecret"] = _cfg->dingClientSecret;
+    doc["jigglerEnabled"] = _cfg->jigglerEnabled;
+    doc["jigglerIntervalSec"] = _cfg->jigglerIntervalSec;
 
     String out;
     serializeJson(doc, out);
@@ -567,6 +650,7 @@ void WebUiServer::handleSaveConfig() {
     if (doc["dingClientSecret"].is<const char*>()) {
         _cfg->dingClientSecret = doc["dingClientSecret"].as<String>();
     }
+    _cfg->jigglerIntervalSec = doc["jigglerIntervalSec"] | _cfg->jigglerIntervalSec;
 
     ConfigManager::save(*_cfg);
     _server.send(200, "application/json", "{\"ok\":true}");
@@ -576,6 +660,7 @@ void WebUiServer::handleSaveConfig() {
     _net->applyConfig(*_cfg);
     _mqtt->applyConfig(*_cfg);
     _ding->applyConfig(*_cfg);
+    _hid->applyConfig(*_cfg);
 }
 
 void WebUiServer::handleScanWifi() {
@@ -596,6 +681,52 @@ void WebUiServer::handleScanWifi() {
 void WebUiServer::handleTestWebhook() {
     bool ok = _net->sendWebhook("ESP32 远程开机管家", "测试通知：Webhook 配置成功！");
     _server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+}
+
+void WebUiServer::handleHidAction() {
+    JsonDocument doc;
+    if (deserializeJson(doc, _server.arg("plain"))) {
+        _server.send(400, "application/json", "{\"error\":\"invalid json\"}");
+        return;
+    }
+    String action = doc["action"] | "";
+    if (action == "lock") {
+        _hid->lockScreen();
+    } else if (action == "desktop") {
+        _hid->showDesktop();
+    } else if (action == "enter") {
+        _hid->pressEnter();
+    } else if (action == "space") {
+        _hid->pressSpace();
+    } else if (action == "click_left") {
+        _hid->mouseClick(false);
+    } else if (action == "click_right") {
+        _hid->mouseClick(true);
+    } else if (action == "move") {
+        int dx = doc["dx"] | 0;
+        int dy = doc["dy"] | 0;
+        _hid->mouseMove((int8_t)constrain(dx, -127, 127), (int8_t)constrain(dy, -127, 127));
+    } else if (action == "scroll") {
+        int wheel = doc["wheel"] | 0;
+        _hid->mouseScroll((int8_t)constrain(wheel, -127, 127));
+    } else if (action == "jiggler_toggle") {
+        _cfg->jigglerEnabled = !_cfg->jigglerEnabled;
+        _hid->setJigglerEnabled(_cfg->jigglerEnabled);
+        ConfigManager::save(*_cfg);
+    }
+    _server.send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebUiServer::handleHidType() {
+    JsonDocument doc;
+    if (deserializeJson(doc, _server.arg("plain"))) {
+        _server.send(400, "application/json", "{\"error\":\"invalid json\"}");
+        return;
+    }
+    String text = doc["text"] | "";
+    bool enter = doc["enter"] | false;
+    _hid->typeText(text, enter);
+    _server.send(200, "application/json", "{\"ok\":true}");
 }
 
 void WebUiServer::handleNotFound() {

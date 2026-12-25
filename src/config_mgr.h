@@ -52,6 +52,10 @@ struct AppConfig {
     bool dingEnabled;
     String dingClientId;
     String dingClientSecret;
+
+    // USB HID Mouse Jiggler
+    bool jigglerEnabled;
+    uint16_t jigglerIntervalSec;
 };
 
 class ConfigManager {
