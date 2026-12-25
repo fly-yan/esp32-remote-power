@@ -13,6 +13,7 @@
 - **米家 / 小爱同学语音控制（MQTT）**：原生兼容巴法云（Bemfa）、EMQX 与 Home Assistant，3 分钟接入米家 App 与小爱同学。
 - **钉钉机器人长连接（Stream 模式）**：无需公网 IP，直接在钉钉群/私聊发送 `开机`、`关机`、`强关`、`状态`、`锁屏`、`防锁屏`、`敲字 内容`，ESP32 秒回状态并执行动作。
 - **原生 USB 虚拟键鼠（ESP32-S3 专属）**：将开发板上的 **`USB`（OTG）口** 插入电脑，电脑即可免驱识别为实体键盘和鼠标，支持网页/钉钉一键锁屏（`Win+L`）、显示桌面（`Win+D`）、防锁屏鼠标微动、远程输入解锁 PIN 码与鼠标方向/点击控制。
+- **硬件级 MCP Server（供 AI Agent 调用）**：ESP32 本机直接内置 Streamable HTTP MCP 接口（`POST http://wol.local/mcp`），同时附带零依赖 Python stdio 桥接脚本 [mcp_server/esp32_mcp.py](mcp_server/esp32_mcp.py)，让 Cursor / Claude / Antigravity 等 Agent 直接操控实体键鼠与电源键。
 - **上下线推送（Webhook）**：主机开机上线或关机离线时，自动推送通知到 **飞书 / 企业微信 / 钉钉 / iOS Bark**。
 
 ---
@@ -131,7 +132,37 @@ Windows 默认防火墙可能会拦截局域网 Ping（导致网页一直显示�
 
 ---
 
-## 🔔 8. 配置 Webhook 上下线推送（可选）
+## 🤖 8. 接入 MCP 给 AI Agent 调用
+
+ESP32 本机直接内置了 JSON-RPC 2.0 MCP 接口（`http://wol.local/mcp`），提供 8 个硬件 Tool：
+`get_status`、`power_press`、`mouse_move`、`mouse_click`、`mouse_scroll`、`keyboard_type`、`keyboard_shortcut`、`set_jiggler`。
+
+### 方式 A：Streamable HTTP 直连（零电脑端脚本，Cursor / Antigravity / Claude Code 等支持）
+```json
+{
+  "mcpServers": {
+    "esp32-hid": {
+      "url": "http://wol.local/mcp"
+    }
+  }
+}
+```
+
+### 方式 B：Python stdio 桥接（零第三方依赖，支持所有本地 stdio MCP 客户端）
+```json
+{
+  "mcpServers": {
+    "esp32-hid": {
+      "command": "python",
+      "args": ["d:/eps32/mcp_server/esp32_mcp.py", "--url", "http://wol.local/mcp"]
+    }
+  }
+}
+```
+
+---
+
+## 🔔 9. 配置 Webhook 上下线推送（可选）
 
 - **飞书 / 企业微信 / 钉钉群机器人**：选择 `飞书 / 企业微信 / 钉钉 / 通用 JSON`，填入机器人 Webhook URL。
 - **iOS Bark**：选择 `Bark (iOS 推送)`，填入 `https://api.day.app/你的BarkKey`。

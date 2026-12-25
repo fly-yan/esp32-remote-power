@@ -509,6 +509,8 @@ void WebUiServer::begin(AppConfig& cfg, ActuatorController& actuator, NetMonitor
     _server.on("/api/test-webhook", HTTP_POST, [this]() { handleTestWebhook(); });
     _server.on("/api/hid/action", HTTP_POST, [this]() { handleHidAction(); });
     _server.on("/api/hid/type", HTTP_POST, [this]() { handleHidType(); });
+    _server.on("/mcp", HTTP_POST, [this]() { handleMcpPost(); });
+    _server.on("/mcp", HTTP_OPTIONS, [this]() { handleMcpOptions(); });
     _server.onNotFound([this]() { handleNotFound(); });
 
     _server.begin();
@@ -705,7 +707,7 @@ void WebUiServer::handleHidAction() {
     } else if (action == "move") {
         int dx = doc["dx"] | 0;
         int dy = doc["dy"] | 0;
-        _hid->mouseMove((int8_t)constrain(dx, -127, 127), (int8_t)constrain(dy, -127, 127));
+        _hid->mouseMove((int16_t)constrain(dx, -2000, 2000), (int16_t)constrain(dy, -2000, 2000));
     } else if (action == "scroll") {
         int wheel = doc["wheel"] | 0;
         _hid->mouseScroll((int8_t)constrain(wheel, -127, 127));
@@ -727,6 +729,150 @@ void WebUiServer::handleHidType() {
     bool enter = doc["enter"] | false;
     _hid->typeText(text, enter);
     _server.send(200, "application/json", "{\"ok\":true}");
+}
+
+void WebUiServer::handleMcpOptions() {
+    _server.sendHeader("Access-Control-Allow-Origin", "*");
+    _server.sendHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id");
+    _server.send(204, "text/plain", "");
+}
+
+void WebUiServer::handleMcpPost() {
+    _server.sendHeader("Access-Control-Allow-Origin", "*");
+    JsonDocument req;
+    if (deserializeJson(req, _server.arg("plain"))) {
+        _server.send(400, "application/json",
+            "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}");
+        return;
+    }
+
+    String method = req["method"] | "";
+    // Notifications (no id) get 202 Accepted
+    if (req["id"].isNull() || method.startsWith("notifications/")) {
+        _server.send(202, "application/json", "");
+        return;
+    }
+
+    JsonDocument resp;
+    resp["jsonrpc"] = "2.0";
+    resp["id"] = req["id"];
+
+    if (method == "initialize") {
+        JsonObject res = resp["result"].to<JsonObject>();
+        res["protocolVersion"] = "2024-11-05";
+        res["capabilities"]["tools"]["listChanged"] = false;
+        res["serverInfo"]["name"] = "esp32-hid-power";
+        res["serverInfo"]["version"] = "1.0.0";
+    } else if (method == "ping") {
+        resp["result"].to<JsonObject>();
+    } else if (method == "tools/list") {
+        JsonArray tools = resp["result"]["tools"].to<JsonArray>();
+
+        auto addTool = [&](const char* name, const char* desc, const char* schemaJson) {
+            JsonObject t = tools.add<JsonObject>();
+            t["name"] = name;
+            t["description"] = desc;
+            JsonDocument s;
+            deserializeJson(s, schemaJson);
+            t["inputSchema"] = s;
+        };
+
+        addTool("get_status", "Get ESP32 network, target PC ping status, MQTT/DingTalk status, and USB HID jiggler state.",
+            "{\"type\":\"object\",\"properties\":{}}");
+        addTool("power_press", "Press the target PC physical power button via servo or relay.",
+            "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"short\",\"long\"],\"description\":\"short (0.5s power on/off) or long (5s force off)\"}},\"required\":[\"action\"]}");
+        addTool("mouse_move", "Move the USB HID mouse cursor relatively by dx, dy pixels (auto-segmented for large moves).",
+            "{\"type\":\"object\",\"properties\":{\"dx\":{\"type\":\"integer\",\"description\":\"Horizontal delta pixels (-2000..2000)\"},\"dy\":{\"type\":\"integer\",\"description\":\"Vertical delta pixels (-2000..2000)\"}},\"required\":[\"dx\",\"dy\"]}");
+        addTool("mouse_click", "Click the USB HID mouse left or right button.",
+            "{\"type\":\"object\",\"properties\":{\"button\":{\"type\":\"string\",\"enum\":[\"left\",\"right\"],\"default\":\"left\"}}}");
+        addTool("mouse_scroll", "Scroll the USB HID mouse wheel (positive up, negative down).",
+            "{\"type\":\"object\",\"properties\":{\"wheel\":{\"type\":\"integer\",\"description\":\"Scroll steps (-50..50)\"}},\"required\":[\"wheel\"]}");
+        addTool("keyboard_type", "Type ASCII text via the USB HID keyboard, optionally pressing Enter.",
+            "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Text to type\"},\"press_enter\":{\"type\":\"boolean\",\"default\":false}},\"required\":[\"text\"]}");
+        addTool("keyboard_shortcut", "Send a predefined keyboard shortcut via USB HID.",
+            "{\"type\":\"object\",\"properties\":{\"shortcut\":{\"type\":\"string\",\"enum\":[\"lock\",\"desktop\",\"enter\",\"space\"],\"description\":\"lock (Win+L), desktop (Win+D), enter, or space\"}},\"required\":[\"shortcut\"]}");
+        addTool("set_jiggler", "Enable or disable automatic USB mouse jiggler to prevent screen lock.",
+            "{\"type\":\"object\",\"properties\":{\"enabled\":{\"type\":\"boolean\"}},\"required\":[\"enabled\"]}");
+    } else if (method == "tools/call") {
+        String name = req["params"]["name"] | "";
+        JsonVariant args = req["params"]["arguments"];
+        String resultText;
+        bool isError = false;
+
+        if (name == "get_status") {
+            JsonDocument st;
+            st["ip"] = _net->getLocalIp();
+            st["pcName"] = _cfg->pcName;
+            st["pcIp"] = _cfg->pcIp;
+            st["pcOnline"] = _net->isPcOnline();
+            st["latencyMs"] = _net->getLastLatencyMs();
+            st["hidSupported"] = _hid->isSupported();
+            st["jigglerEnabled"] = _hid->isJigglerEnabled();
+            st["mqttConnected"] = _mqtt->isConnected();
+            st["dingConnected"] = _ding->isConnected();
+            serializeJson(st, resultText);
+        } else if (name == "power_press") {
+            String action = args["action"] | "short";
+            if (action == "long") {
+                _actuator->triggerLongPress();
+                resultText = "Triggered 5s long power press.";
+            } else {
+                _actuator->triggerShortPress();
+                resultText = "Triggered short power press.";
+            }
+        } else if (name == "mouse_move") {
+            int dx = args["dx"] | 0;
+            int dy = args["dy"] | 0;
+            _hid->mouseMove((int16_t)constrain(dx, -2000, 2000), (int16_t)constrain(dy, -2000, 2000));
+            resultText = "Moved mouse by (" + String(dx) + ", " + String(dy) + ").";
+        } else if (name == "mouse_click") {
+            String btn = args["button"] | "left";
+            _hid->mouseClick(btn == "right");
+            resultText = "Clicked " + btn + " mouse button.";
+        } else if (name == "mouse_scroll") {
+            int wheel = args["wheel"] | 0;
+            _hid->mouseScroll((int8_t)constrain(wheel, -50, 50));
+            resultText = "Scrolled mouse wheel by " + String(wheel) + ".";
+        } else if (name == "keyboard_type") {
+            String text = args["text"] | "";
+            bool enter = args["press_enter"] | false;
+            _hid->typeText(text, enter);
+            resultText = "Typed " + String(text.length()) + " chars" + (enter ? " + Enter." : ".");
+        } else if (name == "keyboard_shortcut") {
+            String sc = args["shortcut"] | "";
+            if (sc == "lock") { _hid->lockScreen(); resultText = "Sent Win+L (lock screen)."; }
+            else if (sc == "desktop") { _hid->showDesktop(); resultText = "Sent Win+D (show desktop)."; }
+            else if (sc == "enter") { _hid->pressEnter(); resultText = "Sent Enter."; }
+            else if (sc == "space") { _hid->pressSpace(); resultText = "Sent Space."; }
+            else { isError = true; resultText = "Unknown shortcut: " + sc; }
+        } else if (name == "set_jiggler") {
+            bool en = args["enabled"] | false;
+            _cfg->jigglerEnabled = en;
+            _hid->setJigglerEnabled(en);
+            ConfigManager::save(*_cfg);
+            resultText = en ? "Mouse jiggler enabled." : "Mouse jiggler disabled.";
+        } else {
+            isError = true;
+            resultText = "Unknown tool: " + name;
+        }
+
+        JsonObject res = resp["result"].to<JsonObject>();
+        JsonArray content = res["content"].to<JsonArray>();
+        JsonObject item = content.add<JsonObject>();
+        item["type"] = "text";
+        item["text"] = resultText;
+        if (isError) {
+            res["isError"] = true;
+        }
+    } else {
+        resp["error"]["code"] = -32601;
+        resp["error"]["message"] = "Method not found: " + method;
+    }
+
+    String out;
+    serializeJson(resp, out);
+    _server.send(200, "application/json", out);
 }
 
 void WebUiServer::handleNotFound() {

@@ -78,10 +78,19 @@ void UsbHidController::typeText(const String& text, bool withEnter) {
 #endif
 }
 
-void UsbHidController::mouseMove(int8_t dx, int8_t dy) {
+void UsbHidController::mouseMove(int16_t dx, int16_t dy) {
 #if HAS_NATIVE_USB_HID
     if (!_started) return;
-    _mouse.move(dx, dy, 0);
+    while (dx != 0 || dy != 0) {
+        int8_t stepX = (int8_t)constrain((int)dx, -127, 127);
+        int8_t stepY = (int8_t)constrain((int)dy, -127, 127);
+        _mouse.move(stepX, stepY, 0);
+        dx -= stepX;
+        dy -= stepY;
+        if (dx != 0 || dy != 0) {
+            delay(4);
+        }
+    }
 #else
     (void)dx;
     (void)dy;

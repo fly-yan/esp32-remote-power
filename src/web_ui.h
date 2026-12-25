@@ -23,6 +23,8 @@ private:
     void handleTestWebhook();
     void handleHidAction();
     void handleHidType();
+    void handleMcpPost();
+    void handleMcpOptions();
     void handleNotFound();
 
     WebServer _server{80};

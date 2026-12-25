@@ -26,7 +26,7 @@ public:
     void pressEnter();
     void pressSpace();
     void typeText(const String& text, bool withEnter);
-    void mouseMove(int8_t dx, int8_t dy);
+    void mouseMove(int16_t dx, int16_t dy);
     void mouseClick(bool rightButton);
     void mouseScroll(int8_t wheel);
     void jiggleOnce();
